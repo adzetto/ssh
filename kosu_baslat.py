@@ -8,6 +8,7 @@ from ctypes import wintypes
 folder = os.path.abspath(sys.argv[1])
 workers = int(sys.argv[2]) if len(sys.argv) > 2 else 1
 threads = int(sys.argv[3]) if len(sys.argv) > 3 else 0
+script = sys.argv[4] if len(sys.argv) > 4 else "2_flagellum_driver.py"
 if threads <= 0:
     threads = max(1, (os.cpu_count() or 2) // workers)
 
@@ -35,7 +36,7 @@ env["PYTHONUNBUFFERED"] = "1"
 
 logs = os.path.join(folder, "kosu_logs")
 os.makedirs(logs, exist_ok=True)
-driver = os.path.join(folder, "2_flagellum_driver.py")
+driver = os.path.join(folder, script)
 flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
 
 with open(os.path.join(logs, "baslatici.log"), "a") as out:
