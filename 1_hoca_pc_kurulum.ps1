@@ -26,14 +26,15 @@ $HERE = Split-Path -Parent $MyInvocation.MyCommand.Path
 $PKG = Join-Path ([Environment]::GetFolderPath("Desktop")) "baglanti_paketi"
 New-Item -ItemType Directory -Force $PKG | Out-Null
 $LOG = Join-Path $PKG "kurulum_log.txt"
-Start-Transcript -Path $LOG -Force | Out-Null
+try { Stop-Transcript | Out-Null } catch { }
+try { Start-Transcript -Path $LOG -Force | Out-Null; $TR = $true } catch { $TR = $false; Write-Host "Not: log dosyasi acilamadi ($($_.Exception.Message)), devam ediliyor." -ForegroundColor Yellow }
 
 trap {
     Write-Host ""
     Write-Host "HATA: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "Yer : $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red
     Write-Host "Log : $LOG" -ForegroundColor Red
-    Stop-Transcript | Out-Null
+    if ($TR) { try { Stop-Transcript | Out-Null } catch { } }
     exit 1
 }
 
@@ -212,4 +213,4 @@ Write-Host ""
 Write-Host "KURULUM BITTI. Tailscale: $HOSTNAME_TS ($TS_IP). Paket: $PKG" -ForegroundColor Green
 Write-Host "Elle: Tailscale panelinde $HOSTNAME_TS icin Disable key expiry; paketi USB ile tasiyin." -ForegroundColor Yellow
 Write-Host "Log: $LOG"
-Stop-Transcript | Out-Null
+if ($TR) { try { Stop-Transcript | Out-Null } catch { } }

@@ -9,14 +9,15 @@ function Info($msg) { Write-Host "    $msg" }
 
 $HERE = Split-Path -Parent $MyInvocation.MyCommand.Path
 $LOG = Join-Path $HERE "baglanan_kurulum_log.txt"
-Start-Transcript -Path $LOG -Force | Out-Null
+try { Stop-Transcript | Out-Null } catch { }
+try { Start-Transcript -Path $LOG -Force | Out-Null; $TR = $true } catch { $TR = $false; Write-Host "Not: log dosyasi acilamadi ($($_.Exception.Message)), devam ediliyor." -ForegroundColor Yellow }
 
 trap {
     Write-Host ""
     Write-Host "HATA: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "Yer : $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red
     Write-Host "Log : $LOG" -ForegroundColor Red
-    Stop-Transcript | Out-Null
+    if ($TR) { try { Stop-Transcript | Out-Null } catch { } }
     exit 1
 }
 
@@ -89,4 +90,4 @@ ssh -v $HOST_ALIAS "hostname; whoami"
 if ($LASTEXITCODE -eq 0) { Write-Host "KURULUM BITTI, baglanti calisiyor: ssh $HOST_ALIAS / kosu yardim" -ForegroundColor Green }
 else { Write-Host "Baglanti kurulamadi (cikis $LASTEXITCODE): Hoca PC acik mi, Tailscale ayni hesapla bagli mi (tailscale status)" -ForegroundColor Red }
 Write-Host "Log: $LOG"
-Stop-Transcript | Out-Null
+if ($TR) { try { Stop-Transcript | Out-Null } catch { } }
