@@ -93,6 +93,7 @@ Step 6 "Tunnel servisi ($TUNNEL_NAME)"
 try { & $code tunnel service uninstall 2>&1 | ForEach-Object { Info "$_" } } catch { }
 & $code tunnel service install --accept-server-license-terms --name $TUNNEL_NAME
 Info "service install cikis kodu: $LASTEXITCODE"
+if ($LASTEXITCODE -ne 0) { throw "Tunnel servisi kurulamadi: VS Code tunnel sunucusuna (global.rel.tunnels.api.visualstudio.com) ulasilamiyor" }
 Start-Sleep 10
 & $code tunnel status
 
