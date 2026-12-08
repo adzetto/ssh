@@ -15,6 +15,49 @@ $ACTIVE_HOURS_END = 2
 function Step($n, $msg) { Write-Host ""; Write-Host "[$(Get-Date -Format HH:mm:ss)] ADIM $n : $msg" -ForegroundColor Cyan }
 function Info($msg) { Write-Host "    $msg" }
 
+function Connect-Tailscale($ts, $upArgs, $setArgs) {
+    try { Start-Service Tailscale -ErrorAction Stop } catch { Info "Tailscale servisi: $($_.Exception.Message)" }
+    Info "Tailscale servisi: $((Get-Service Tailscale -ErrorAction SilentlyContinue).Status)"
+    $st = $null
+    try { $st = & $ts status --json | Out-String | ConvertFrom-Json } catch { }
+    Info "Tailscale durumu: $($st.BackendState)"
+    if ($st.BackendState -eq "Running") {
+        Info "Zaten giris yapilmis. Ayarlar guncelleniyor: tailscale set $setArgs"
+        if ($setArgs) { & $ts set $setArgs.Split(" "); Info "tailscale set cikis kodu: $LASTEXITCODE" }
+        return
+    }
+    $o = Join-Path $env:TEMP "ts_up_out.txt"
+    $e = Join-Path $env:TEMP "ts_up_err.txt"
+    Info "Calistiriliyor: tailscale up $upArgs"
+    $p = Start-Process $ts -ArgumentList "up $upArgs" -NoNewWindow -PassThru -RedirectStandardOutput $o -RedirectStandardError $e
+    $shown = ""
+    $last = ""
+    $t0 = Get-Date
+    while ($true) {
+        Start-Sleep 3
+        $st = $null
+        try { $st = & $ts status --json | Out-String | ConvertFrom-Json } catch { }
+        $state = "$($st.BackendState)"
+        if ($state -ne $last) { Info "Tailscale durumu: $state"; $last = $state }
+        if ($st.AuthURL -and $st.AuthURL -ne $shown) {
+            $shown = $st.AuthURL
+            Write-Host ""
+            Write-Host "    GIRIS LINKI: $shown" -ForegroundColor Yellow
+            Write-Host "    Tarayicida aciliyor; acilmazsa linki kopyalayip acin ve giris yapin." -ForegroundColor Yellow
+            try { Start-Process $shown } catch { }
+        }
+        if ($state -eq "Running") { break }
+        if ($p.HasExited) {
+            Get-Content $o, $e -ErrorAction SilentlyContinue | ForEach-Object { Info "tailscale: $_" }
+            if ($state -ne "Running") { throw "tailscale up bitti ama baglanti yok (cikis $($p.ExitCode))" }
+        }
+        $sec = [int]((Get-Date) - $t0).TotalSeconds
+        if ($sec % 30 -lt 3) { Info "bekleniyor... $sec sn (giris yapilmasi bekleniyor)" }
+        if ($sec -gt 900) { throw "15 dakikada Tailscale girisi yapilmadi" }
+    }
+    if (-not $p.HasExited) { Start-Sleep 3 }
+}
+
 function New-RandomPassword($n) {
     $chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!#%+=?@"
     $bytes = New-Object byte[] $n
@@ -54,9 +97,7 @@ if (-not (Test-Path $ts)) {
     Info "winget cikis kodu: $LASTEXITCODE"
 } else { Info "Tailscale zaten kurulu." }
 if (-not (Test-Path $ts)) { throw "Tailscale kurulamadi ($ts yok)" }
-Info "Tailscale giris: asagida bir link cikarsa tarayicida acip giris yapin. Giris yapilana kadar script burada bekler."
-& $ts up --unattended --hostname=$HOSTNAME_TS
-Info "tailscale up cikis kodu: $LASTEXITCODE"
+Connect-Tailscale $ts "--unattended --reset --hostname=$HOSTNAME_TS" "--unattended --hostname=$HOSTNAME_TS"
 $TS_IP = (& $ts ip -4 | Select-Object -First 1).Trim()
 Info "Tailscale IP: $TS_IP"
 & $ts status
