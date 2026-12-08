@@ -1,0 +1,32 @@
+UZAKTAN ERISIM: HOCA PC'DE ANALIZ KOSTURMA (eduroam ve kampus disi dahil her agdan)
+
+1) HOCA PC (bir kere)
+   Bu klasoru Hoca PC'ye kopyalayin.
+   PowerShell'i "Yonetici olarak calistir" ile acin:
+     Set-ExecutionPolicy -Scope Process Bypass -Force
+     cd <bu klasor>
+     .\1_hoca_pc_kurulum.ps1
+   Elle yapilacaklar:
+     - Tarayicida acilan Tailscale giris sayfasinda bir hesapla giris yapin.
+     - login.tailscale.com/admin/machines > hoca-pc > "Disable key expiry".
+     - BIOS: "Restore on AC power loss = Power On" (elektrik gidip gelince acilsin).
+   Sonunda masaustunde "baglanti_paketi" klasoru olusur (ozel anahtar ve bilgiler).
+   Bu klasoru USB ile tasiyin, e-postayla gondermeyin.
+
+2) BAGLANACAK HER PC (bir kere)
+   baglanti_paketi klasorunu kopyalayin, normal PowerShell'de:
+     Set-ExecutionPolicy -Scope Process Bypass -Force
+     cd <baglanti_paketi>
+     .\2_baglanan_pc_kurulum.ps1
+   Tailscale girisinde Hoca PC'deki AYNI hesabi kullanin.
+
+3) KULLANIM (yeni bir PowerShell penceresinde)
+     kosu yardim
+     kosu gonder <yerel klasor>
+     kosu baslat <klasor> [isci sayisi] [isci basi thread]
+     kosu durum
+     kosu izle <klasor>
+     kosu al <klasor> [yerel hedef]
+     kosu durdur <klasor>
+     ssh hoca-pc            (dogrudan uzak PowerShell)
+   Ekran gerekirse: RustDesk, ID ve sifre bilgiler.txt icinde.
