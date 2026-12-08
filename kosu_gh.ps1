@@ -58,7 +58,8 @@ switch ($cmd) {
         Need $a1 "uzak klasor adi"
         $w = if ($a2) { $a2 } else { "1" }
         $t = if ($a3) { $a3 } else { "0" }
-        Run-WF "baslat.yml" @{ klasor = $a1; isci = $w; thread = $t } | Out-Null
+        $s = if ($args.Count -gt 4) { $args[4] } else { "2_flagellum_driver.py" }
+        Run-WF "baslat.yml" @{ klasor = $a1; isci = $w; thread = $t; betik = $s } | Out-Null
     }
 
     "durum" { Run-WF "durum.yml" @{} | Out-Null }
@@ -94,7 +95,7 @@ switch ($cmd) {
 kosu - Hoca PC'de analiz kosturma (GitHub runner uzerinden)
 
   kosu gonder <yerel klasor>           kodu C:\kosular altina gonder (runs, results, png/mp4 haric)
-  kosu baslat <klasor> [isci] [thread] 2_flagellum_driver.py'yi arka planda baslat
+  kosu baslat <klasor> [isci] [thread] [betik]  betigi (varsayilan 2_flagellum_driver.py) arka planda baslat
   kosu durum                           calisan kosular, biten sayilari, CPU ve RAM
   kosu izle <klasor> [isci no] [satir] worker logunun son satirlari
   kosu durdur <klasor>                 o klasordeki kosulari durdur
