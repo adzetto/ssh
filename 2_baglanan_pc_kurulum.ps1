@@ -4,26 +4,57 @@ $HOST_ALIAS = "hoca-pc"
 $USER_NAME = "kosu"
 
 
+function Step($n, $msg) { Write-Host ""; Write-Host "[$(Get-Date -Format HH:mm:ss)] ADIM $n : $msg" -ForegroundColor Cyan }
+function Info($msg) { Write-Host "    $msg" }
+
 $HERE = Split-Path -Parent $MyInvocation.MyCommand.Path
+$LOG = Join-Path $HERE "baglanan_kurulum_log.txt"
+Start-Transcript -Path $LOG -Force | Out-Null
+
+trap {
+    Write-Host ""
+    Write-Host "HATA: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "Yer : $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red
+    Write-Host "Log : $LOG" -ForegroundColor Red
+    Stop-Transcript | Out-Null
+    exit 1
+}
+
+Step 0 "Paket kontrolu"
+Info "Paket klasoru: $HERE"
 $srcKey = Join-Path $HERE "kosu_anahtar"
-if (-not (Test-Path $srcKey)) { Write-Host "kosu_anahtar bulunamadi. Bu scripti baglanti_paketi klasorunun icinden calistirin." -ForegroundColor Red; exit 1 }
+if (-not (Test-Path $srcKey)) { throw "kosu_anahtar bulunamadi. Bu scripti baglanti_paketi klasorunun icinden calistirin." }
 $IP = (Get-Content (Join-Path $HERE "ip.txt") | Select-Object -First 1).Trim()
+Info "Hoca PC Tailscale IP: $IP"
+
+Step 1 "Tailscale"
 $ts = "C:\Program Files\Tailscale\tailscale.exe"
 if (-not (Test-Path $ts)) {
-    winget install --id Tailscale.Tailscale -e --silent --accept-source-agreements --accept-package-agreements | Out-Null
-}
+    Info "Tailscale yok, winget ile kuruluyor..."
+    winget install --id Tailscale.Tailscale -e --silent --accept-source-agreements --accept-package-agreements
+    Info "winget cikis kodu: $LASTEXITCODE"
+} else { Info "Tailscale zaten kurulu." }
 if (-not (Test-Path $ts)) { throw "Tailscale kurulamadi" }
+Info "Link cikarsa tarayicida acip Hoca PC'deki AYNI hesapla giris yapin."
 & $ts up
+Info "tailscale up cikis kodu: $LASTEXITCODE"
+& $ts status
+
+Step 2 "SSH istemcisi"
 if (-not (Get-Command ssh -ErrorAction SilentlyContinue)) {
+    Info "ssh yok, yonetici penceresinde kuruluyor..."
     Start-Process powershell -Verb RunAs -Wait -ArgumentList "-NoProfile -Command Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0"
 }
+Info "ssh: $((Get-Command ssh).Source)"
+
+Step 3 "Anahtar ve ~/.ssh/config"
 $sshDir = Join-Path $HOME ".ssh"
 New-Item -ItemType Directory -Force $sshDir | Out-Null
 $key = Join-Path $sshDir "hoca_pc_kosu"
 Copy-Item $srcKey $key -Force
 Copy-Item "$srcKey.pub" "$key.pub" -Force
-icacls $key /inheritance:r | Out-Null
-icacls $key /grant:r "$($env:USERDOMAIN)\$($env:USERNAME):F" | Out-Null
+icacls $key /inheritance:r
+icacls $key /grant:r "$($env:USERDOMAIN)\$($env:USERNAME):F"
 $cfg = Join-Path $sshDir "config"
 $block = @"
 
@@ -42,13 +73,20 @@ $old = ""
 if (Test-Path $cfg) { $old = [IO.File]::ReadAllText($cfg) }
 $old = [regex]::Replace($old, "(?ms)^\r?\n?Host $HOST_ALIAS\r?\n(?:[ \t]+.*\r?\n?)*", "")
 [IO.File]::WriteAllText($cfg, ($old.TrimEnd() + "`r`n" + $block + "`r`n"), (New-Object Text.UTF8Encoding($false)))
+Info "Yazildi: $cfg"
+
+Step 4 "kosu komutu"
 $kdir = Join-Path $HOME "kosu"
 New-Item -ItemType Directory -Force $kdir | Out-Null
 Copy-Item (Join-Path $HERE "kosu.ps1") (Join-Path $kdir "kosu.ps1") -Force
-try { Set-ExecutionPolicy -Scope CurrentUser RemoteSigned -Force } catch { }
+try { Set-ExecutionPolicy -Scope CurrentUser RemoteSigned -Force } catch { Info "ExecutionPolicy: $($_.Exception.Message)" }
 if (-not (Test-Path $PROFILE)) { New-Item -ItemType File -Force $PROFILE | Out-Null }
 $line = "function kosu { & `"$kdir\kosu.ps1`" @args }"
-if (-not (Select-String -Path $PROFILE -SimpleMatch "kosu.ps1" -Quiet)) { Add-Content $PROFILE $line }
-ssh $HOST_ALIAS "exit" 2>$null
-if ($LASTEXITCODE -eq 0) { Write-Host "Kurulum bitti, baglanti calisiyor: ssh $HOST_ALIAS / kosu yardim" -ForegroundColor Green }
-else { Write-Host "Baglanti kurulamadi: Hoca PC acik mi, Tailscale ayni hesapla bagli mi (tailscale status)" -ForegroundColor Red }
+if (-not (Select-String -Path $PROFILE -SimpleMatch "kosu.ps1" -Quiet)) { Add-Content $PROFILE $line; Info "Profile eklendi: $PROFILE" } else { Info "Profile zaten var." }
+
+Step 5 "Baglanti testi"
+ssh -v $HOST_ALIAS "hostname; whoami"
+if ($LASTEXITCODE -eq 0) { Write-Host "KURULUM BITTI, baglanti calisiyor: ssh $HOST_ALIAS / kosu yardim" -ForegroundColor Green }
+else { Write-Host "Baglanti kurulamadi (cikis $LASTEXITCODE): Hoca PC acik mi, Tailscale ayni hesapla bagli mi (tailscale status)" -ForegroundColor Red }
+Write-Host "Log: $LOG"
+Stop-Transcript | Out-Null

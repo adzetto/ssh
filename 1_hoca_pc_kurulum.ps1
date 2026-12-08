@@ -1,4 +1,6 @@
 $ErrorActionPreference = "Stop"
+$VerbosePreference = "Continue"
+$ProgressPreference = "Continue"
 
 $HOSTNAME_TS = "hoca-pc"
 $USER_NAME = "kosu"
@@ -10,6 +12,9 @@ $ACTIVE_HOURS_START = 8
 $ACTIVE_HOURS_END = 2
 
 
+function Step($n, $msg) { Write-Host ""; Write-Host "[$(Get-Date -Format HH:mm:ss)] ADIM $n : $msg" -ForegroundColor Cyan }
+function Info($msg) { Write-Host "    $msg" }
+
 function New-RandomPassword($n) {
     $chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!#%+=?@"
     $bytes = New-Object byte[] $n
@@ -17,42 +22,86 @@ function New-RandomPassword($n) {
     -join ($bytes | ForEach-Object { $chars[$_ % $chars.Length] })
 }
 
-$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-if (-not $admin) { Write-Host "Bu script yonetici olarak calistirilmali (PowerShell > sag tik > Yonetici olarak calistir)." -ForegroundColor Red; exit 1 }
-
 $HERE = Split-Path -Parent $MyInvocation.MyCommand.Path
 $PKG = Join-Path ([Environment]::GetFolderPath("Desktop")) "baglanti_paketi"
 New-Item -ItemType Directory -Force $PKG | Out-Null
+$LOG = Join-Path $PKG "kurulum_log.txt"
+Start-Transcript -Path $LOG -Force | Out-Null
+
+trap {
+    Write-Host ""
+    Write-Host "HATA: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "Yer : $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red
+    Write-Host "Log : $LOG" -ForegroundColor Red
+    Stop-Transcript | Out-Null
+    exit 1
+}
+
+Step 0 "Yonetici kontrolu"
+$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+Info "Yonetici: $admin   Kullanici: $env:USERNAME   PowerShell: $($PSVersionTable.PSVersion)"
+if (-not $admin) { throw "Bu script yonetici olarak calistirilmali (PowerShell > sag tik > Yonetici olarak calistir)." }
+Info "Script klasoru: $HERE"
+Info "Paket klasoru : $PKG"
+
+Step 1 "Tailscale"
 $ts = "C:\Program Files\Tailscale\tailscale.exe"
 if (-not (Test-Path $ts)) {
-    winget install --id Tailscale.Tailscale -e --silent --accept-source-agreements --accept-package-agreements | Out-Null
-}
-if (-not (Test-Path $ts)) { throw "Tailscale kurulamadi" }
+    Info "Tailscale yok, winget ile kuruluyor (birkac dakika surebilir)..."
+    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { throw "winget bulunamadi. Microsoft Store'dan 'App Installer' kurun veya tailscale.com/download adresinden Tailscale'i elle kurun." }
+    winget install --id Tailscale.Tailscale -e --silent --accept-source-agreements --accept-package-agreements
+    Info "winget cikis kodu: $LASTEXITCODE"
+} else { Info "Tailscale zaten kurulu." }
+if (-not (Test-Path $ts)) { throw "Tailscale kurulamadi ($ts yok)" }
+Info "Tailscale giris: asagida bir link cikarsa tarayicida acip giris yapin. Giris yapilana kadar script burada bekler."
 & $ts up --unattended --hostname=$HOSTNAME_TS
+Info "tailscale up cikis kodu: $LASTEXITCODE"
 $TS_IP = (& $ts ip -4 | Select-Object -First 1).Trim()
+Info "Tailscale IP: $TS_IP"
+& $ts status
+
+Step 2 "Kullanici: $USER_NAME"
 $PASS = New-RandomPassword 20
 $sec = ConvertTo-SecureString $PASS -AsPlainText -Force
 if (Get-LocalUser -Name $USER_NAME -ErrorAction SilentlyContinue) {
+    Info "Kullanici var, sifre yenileniyor."
     Set-LocalUser -Name $USER_NAME -Password $sec -PasswordNeverExpires $true
 } else {
+    Info "Kullanici olusturuluyor."
     New-LocalUser -Name $USER_NAME -Password $sec -PasswordNeverExpires -AccountNeverExpires -Description "Uzaktan analiz kosulari" | Out-Null
 }
-try { Add-LocalGroupMember -SID "S-1-5-32-545" -Member $USER_NAME -ErrorAction Stop } catch { }
-try { Add-LocalGroupMember -SID "S-1-5-32-555" -Member $USER_NAME -ErrorAction Stop } catch { }
+try { Add-LocalGroupMember -SID "S-1-5-32-545" -Member $USER_NAME -ErrorAction Stop; Info "Users grubuna eklendi." } catch { Info "Users grubu: $($_.Exception.Message)" }
+try { Add-LocalGroupMember -SID "S-1-5-32-555" -Member $USER_NAME -ErrorAction Stop; Info "Remote Desktop Users grubuna eklendi." } catch { Info "Remote Desktop Users grubu: $($_.Exception.Message)" }
+
+Step 3 "OpenSSH Server"
 $cap = Get-WindowsCapability -Online -Name "OpenSSH.Server*" | Select-Object -First 1
-if ($cap.State -ne "Installed") { Add-WindowsCapability -Online -Name $cap.Name | Out-Null }
+Info "$($cap.Name) durum: $($cap.State)"
+if ($cap.State -ne "Installed") {
+    Info "Kuruluyor (Windows Update'ten iner, 2-10 dakika surebilir, takilmis gibi gorunebilir)..."
+    Add-WindowsCapability -Online -Name $cap.Name
+}
 Set-Service -Name sshd -StartupType Automatic
 Start-Service sshd
+Info "sshd: $((Get-Service sshd).Status)"
 New-ItemProperty -Path "HKLM:\SOFTWARE\OpenSSH" -Name DefaultShell -Value "C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -PropertyType String -Force | Out-Null
+Info "Varsayilan kabuk: PowerShell"
+
+Step 4 "SSH anahtari"
 $key = Join-Path $PKG "kosu_anahtar"
 Remove-Item "$key", "$key.pub" -ErrorAction SilentlyContinue
-cmd /c "ssh-keygen -t ed25519 -f `"$key`" -N `"`" -q -C kosu@$HOSTNAME_TS"
+$kg = "C:\Windows\System32\OpenSSH\ssh-keygen.exe"
+if (-not (Test-Path $kg)) { $kg = "ssh-keygen" }
+Info "ssh-keygen: $kg"
+cmd /c "`"$kg`" -t ed25519 -f `"$key`" -N `"`" -C kosu@$HOSTNAME_TS"
 if (-not (Test-Path "$key.pub")) { throw "ssh-keygen basarisiz" }
+Info "Anahtar: $key"
 $auth = "C:\ProgramData\ssh\kosu_authorized_keys"
 Copy-Item "$key.pub" $auth -Force
-icacls $auth /inheritance:r /grant "*S-1-5-18:F" "*S-1-5-32-544:F" "${USER_NAME}:R" | Out-Null
+icacls $auth /inheritance:r /grant "*S-1-5-18:F" "*S-1-5-32-544:F" "${USER_NAME}:R"
+
+Step 5 "sshd_config"
 $cfg = "C:\ProgramData\ssh\sshd_config"
-if (-not (Test-Path "$cfg.yedek")) { Copy-Item $cfg "$cfg.yedek" }
+if (-not (Test-Path "$cfg.yedek")) { Copy-Item $cfg "$cfg.yedek"; Info "Yedek: $cfg.yedek" }
 $orig = Get-Content "$cfg.yedek"
 $head = @(
     "PubkeyAuthentication yes",
@@ -70,13 +119,21 @@ $tail = @(
 )
 $body = $orig | Where-Object { $_ -notmatch '^\s*(PubkeyAuthentication|PasswordAuthentication|AllowUsers|ClientAliveInterval|ClientAliveCountMax|TCPKeepAlive)\b' }
 [IO.File]::WriteAllLines($cfg, [string[]]($head + $body + $tail), (New-Object Text.UTF8Encoding($false)))
+& "C:\Windows\System32\OpenSSH\sshd.exe" -t
+Info "sshd -t cikis kodu: $LASTEXITCODE (0 = config gecerli)"
 Restart-Service sshd
+Info "sshd: $((Get-Service sshd).Status)"
+
+Step 6 "Guvenlik duvari (port 22 sadece Tailscale)"
 Get-NetFirewallRule -Name "OpenSSH-Server-In-TCP" -ErrorAction SilentlyContinue | Disable-NetFirewallRule
 Remove-NetFirewallRule -Name "kosu-ssh-tailscale" -ErrorAction SilentlyContinue
-New-NetFirewallRule -Name "kosu-ssh-tailscale" -DisplayName "SSH (yalnizca Tailscale)" -Direction Inbound -Protocol TCP -LocalPort 22 -RemoteAddress "100.64.0.0/10" -Action Allow | Out-Null
-powercfg /change standby-timeout-ac 0 | Out-Null
-powercfg /change hibernate-timeout-ac 0 | Out-Null
-powercfg /change monitor-timeout-ac 30 | Out-Null
+New-NetFirewallRule -Name "kosu-ssh-tailscale" -DisplayName "SSH (yalnizca Tailscale)" -Direction Inbound -Protocol TCP -LocalPort 22 -RemoteAddress "100.64.0.0/10" -Action Allow | Format-List Name, Enabled, Action
+
+Step 7 "Guc ve Windows Update"
+powercfg /change standby-timeout-ac 0
+powercfg /change hibernate-timeout-ac 0
+powercfg /change monitor-timeout-ac 30
+Info "Uyku kapali."
 $ux = "HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings"
 New-Item -Path $ux -Force | Out-Null
 Set-ItemProperty -Path $ux -Name ActiveHoursStart -Value $ACTIVE_HOURS_START -Type DWord
@@ -84,38 +141,52 @@ Set-ItemProperty -Path $ux -Name ActiveHoursEnd -Value $ACTIVE_HOURS_END -Type D
 $au = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU"
 New-Item -Path $au -Force | Out-Null
 Set-ItemProperty -Path $au -Name NoAutoRebootWithLoggedOnUsers -Value 1 -Type DWord
+Info "Otomatik yeniden baslatma kapali, aktif saatler $ACTIVE_HOURS_START-$ACTIVE_HOURS_END."
+
+Step 8 "Python ($PY_DIR)"
 $py = Join-Path $PY_DIR "python.exe"
 if (-not (Test-Path $py)) {
     $inst = Join-Path $env:TEMP "miniconda.exe"
+    Info "Miniconda indiriliyor..."
     Invoke-WebRequest "https://repo.anaconda.com/miniconda/Miniconda3-latest-Windows-x86_64.exe" -OutFile $inst -UseBasicParsing
-    Start-Process -Wait $inst -ArgumentList "/InstallationType=AllUsers", "/RegisterPython=0", "/AddToPath=0", "/S", "/D=$PY_DIR"
-}
-if (-not (Test-Path $py)) { throw "Python kurulamadi" }
-& $py -m pip install --upgrade pip | Out-Null
-& $py -m pip install -q $PY_PACKAGES.Split(" ") | Out-Null
-& $py -c "import numpy, scipy, numba, matplotlib"
+    Info "Miniconda kuruluyor (sessiz, 3-10 dakika surebilir)..."
+    $p = Start-Process -Wait -PassThru $inst -ArgumentList "/InstallationType=AllUsers", "/RegisterPython=0", "/AddToPath=0", "/S", "/D=$PY_DIR"
+    Info "Kurulum cikis kodu: $($p.ExitCode)"
+} else { Info "Python zaten var." }
+if (-not (Test-Path $py)) { throw "Python kurulamadi ($py yok)" }
+& $py --version
+Info "Paketler kuruluyor: $PY_PACKAGES"
+& $py -m pip install --upgrade pip
+& $py -m pip install $PY_PACKAGES.Split(" ")
+& $py -c "import numpy, scipy, numba, matplotlib; print('numpy', numpy.__version__, 'scipy', scipy.__version__, 'numba', numba.__version__)"
 if ($LASTEXITCODE -ne 0) { throw "Python paketleri kurulamadi" }
+
+Step 9 "Calisma klasoru $WORK_DIR"
 New-Item -ItemType Directory -Force $WORK_DIR | Out-Null
-icacls $WORK_DIR /grant "${USER_NAME}:(OI)(CI)M" | Out-Null
+icacls $WORK_DIR /grant "${USER_NAME}:(OI)(CI)M"
 Copy-Item (Join-Path $HERE "kosu_baslat.py") (Join-Path $WORK_DIR "kosu_baslat.py") -Force
 Copy-Item (Join-Path $HERE "2_baglanan_pc_kurulum.ps1"), (Join-Path $HERE "kosu.ps1"), (Join-Path $HERE "BENIOKU.txt") $PKG -Force
+Info "Dosyalar kopyalandi."
 
 $RD_ID = ""
 $RD_PASS = ""
 if ($INSTALL_RUSTDESK) {
+    Step 10 "RustDesk (istege bagli)"
     try {
         $rd = "C:\Program Files\RustDesk\rustdesk.exe"
-        if (-not (Test-Path $rd)) { winget install --id RustDesk.RustDesk -e --silent --accept-source-agreements --accept-package-agreements | Out-Null }
+        if (-not (Test-Path $rd)) { winget install --id RustDesk.RustDesk -e --silent --accept-source-agreements --accept-package-agreements; Info "winget cikis kodu: $LASTEXITCODE" }
         if (Test-Path $rd) {
             $RD_PASS = New-RandomPassword 14
             Start-Sleep 5
             & $rd --password $RD_PASS | Out-Null
             Start-Sleep 3
             $RD_ID = (& $rd --get-id | Out-String).Trim()
-        }
-    } catch { }
+            Info "RustDesk ID: $RD_ID"
+        } else { Info "RustDesk kurulamadi, atlandi." }
+    } catch { Info "RustDesk hatasi (onemli degil): $($_.Exception.Message)" }
 }
 
+Step 11 "Bilgi dosyalari"
 $info = @"
 HOCA PC BAGLANTI BILGILERI  (gizli tutun, paylasmayin)
 Olusturulma: $(Get-Date -Format "yyyy-MM-dd HH:mm")
@@ -135,5 +206,10 @@ Baglanacak PC'de: bu klasoru (baglanti_paketi) kopyalayin ve icindeki
 "@
 $info | Set-Content (Join-Path $PKG "bilgiler.txt") -Encoding UTF8
 "$TS_IP" | Set-Content (Join-Path $PKG "ip.txt") -Encoding ASCII
-Write-Host "Kurulum bitti. Tailscale: $HOSTNAME_TS ($TS_IP). Paket: $PKG" -ForegroundColor Green
+Get-ChildItem $PKG | Format-Table Name, Length
+
+Write-Host ""
+Write-Host "KURULUM BITTI. Tailscale: $HOSTNAME_TS ($TS_IP). Paket: $PKG" -ForegroundColor Green
 Write-Host "Elle: Tailscale panelinde $HOSTNAME_TS icin Disable key expiry; paketi USB ile tasiyin." -ForegroundColor Yellow
+Write-Host "Log: $LOG"
+Stop-Transcript | Out-Null
