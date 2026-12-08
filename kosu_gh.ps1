@@ -22,11 +22,15 @@ function Run-WF($wf, $fields) {
     Write-Host "is $id bekleniyor (Hoca PC kapaliysa kuyrukta bekler)..." -ForegroundColor DarkGray
     gh run watch $id -R $REPO --exit-status --interval 3 | Out-Null
     $ok = $LASTEXITCODE
+    $show = $false
     gh run view $id -R $REPO --log | ForEach-Object {
         $p = $_ -split "`t", 3
-        if ($p.Count -eq 3 -and $p[1] -notmatch "Set up job|Complete job|Post |Run actions/") {
-            $t = $p[2] -replace '^\S+Z ', ''
-            if ($t -notmatch '^(##\[|shell:|env:|  [A-Z]+: )') { $t }
+        if ($p.Count -eq 3) {
+            $t = $p[2] -replace '^\W*\d{4}-\d\d-\d\dT\S+Z ?', ''
+            if ($t -match '^##\[group\]') { $show = $false }
+            elseif ($t -match '^##\[endgroup\]') { $show = ($p[1] -notmatch '^(Set up job|Complete job|Post |Run actions/)') }
+            elseif ($show -and $t -notmatch '^##\[' -and $t -ne 'Cleaning up orphan processes') { Write-Host $t }
+            elseif ($t -match '^##\[error\]') { Write-Host $t -ForegroundColor Red }
         }
     }
     if ($ok -ne 0) { Write-Host "Is basarisiz (run $id)" -ForegroundColor Red }
