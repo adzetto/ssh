@@ -1,3 +1,4 @@
+param([string]$AuthKey = "")
 $ErrorActionPreference = "Stop"
 
 $HOST_ALIAS = "hoca-pc"
@@ -10,18 +11,26 @@ function Info($msg) { Write-Host "    $msg" }
 function Connect-Tailscale($ts, $upArgs, $setArgs) {
     try { Start-Service Tailscale -ErrorAction Stop } catch { Info "Tailscale servisi: $($_.Exception.Message)" }
     Info "Tailscale servisi: $((Get-Service Tailscale -ErrorAction SilentlyContinue).Status)"
+    try { $nc = Test-NetConnection controlplane.tailscale.com -Port 443 -WarningAction SilentlyContinue; Info "controlplane.tailscale.com:443 erisim: $($nc.TcpTestSucceeded)" } catch { }
     $st = $null
     try { $st = & $ts status --json | Out-String | ConvertFrom-Json } catch { }
     Info "Tailscale durumu: $($st.BackendState)"
     if ($st.BackendState -eq "Running") {
         Info "Zaten giris yapilmis. Ayarlar guncelleniyor: tailscale set $setArgs"
-        if ($setArgs) { & $ts set $setArgs.Split(" "); Info "tailscale set cikis kodu: $LASTEXITCODE" }
+        if ($setArgs) { & $ts set $setArgs.Split(" ", [StringSplitOptions]::RemoveEmptyEntries); Info "tailscale set cikis kodu: $LASTEXITCODE" }
+        return
+    }
+    if ($AuthKey) {
+        Info "Auth key ile giris yapiliyor (tarayici gerekmez)..."
+        & $ts up $upArgs.Split(" ", [StringSplitOptions]::RemoveEmptyEntries) --authkey=$AuthKey --timeout=120s
+        Info "tailscale up cikis kodu: $LASTEXITCODE"
+        if ($LASTEXITCODE -ne 0) { throw "Auth key ile giris basarisiz" }
         return
     }
     $o = Join-Path $env:TEMP "ts_up_out.txt"
     $e = Join-Path $env:TEMP "ts_up_err.txt"
     Info "Calistiriliyor: tailscale up $upArgs"
-    $p = Start-Process $ts -ArgumentList "up $upArgs" -NoNewWindow -PassThru -RedirectStandardOutput $o -RedirectStandardError $e
+    $p = Start-Process $ts -ArgumentList "up $upArgs".Trim() -NoNewWindow -PassThru -RedirectStandardOutput $o -RedirectStandardError $e
     $shown = ""
     $last = ""
     $t0 = Get-Date
